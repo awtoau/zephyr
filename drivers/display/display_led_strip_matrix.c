@@ -263,8 +263,10 @@ static int led_strip_matrix_init(const struct device *dev)
 			DT_INST_PROP(inst, height) / DT_INST_PROP(inst, vertical_modules),         \
 		.circulative = DT_INST_PROP(inst, circulative),                                    \
 		.start_from_right = DT_INST_PROP(inst, start_from_right),                          \
+		.start_from_bottom = DT_INST_PROP(inst, start_from_bottom),                        \
 		.modules_circulative = DT_INST_PROP(inst, modules_circulative),                    \
 		.modules_start_from_right = DT_INST_PROP(inst, modules_start_from_right),          \
+		.modules_start_from_bottom = DT_INST_PROP(inst, modules_start_from_bottom),        \
 		.pixel_format = DT_INST_PROP(inst, pixel_format),                                  \
 	};                                                                                         \
                                                                                                    \
