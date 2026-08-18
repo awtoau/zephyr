@@ -292,10 +292,21 @@ int wifi_credentials_get_by_ssid_personal(const char *ssid, size_t ssid_len,
 	/* unpack entry*/
 	header = (struct wifi_credentials_header *)buf;
 
-	*type = header->type;
-	*flags = header->flags;
-	*channel = header->channel;
-	*timeout = header->timeout;
+	/* Optional out-params: NULL means "not interested". ssid, bssid_buf and
+	 * password_buf are validated above and remain mandatory.
+	 */
+	if (type != NULL) {
+		*type = header->type;
+	}
+	if (flags != NULL) {
+		*flags = header->flags;
+	}
+	if (channel != NULL) {
+		*channel = header->channel;
+	}
+	if (timeout != NULL) {
+		*timeout = header->timeout;
+	}
 
 	if (header->flags & WIFI_CREDENTIALS_FLAG_BSSID) {
 		memcpy(bssid_buf, header->bssid, WIFI_MAC_ADDR_LEN);
@@ -314,7 +325,10 @@ int wifi_credentials_get_by_ssid_personal(const char *ssid, size_t ssid_len,
 			(struct wifi_credentials_personal *)buf;
 
 		memcpy(password_buf, header_personal->password, header_personal->password_len);
-		*password_len = header_personal->password_len;
+		/* Optional, as above: password_buf is validated, password_len is not. */
+		if (password_len != NULL) {
+			*password_len = header_personal->password_len;
+		}
 		break;
 	}
 	default:
