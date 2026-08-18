@@ -360,7 +360,7 @@ static void IRAM_ATTR dma_esp32_isr_handle(const struct device *dev, uint8_t rx_
 #endif
 
 static int dma_esp32_config_descriptor(struct dma_esp32_channel *dma_channel,
-				       struct dma_block_config *block)
+				       struct dma_block_config *block, bool cyclic)
 {
 	if (!block) {
 		LOG_ERR("At least one dma block is required");
@@ -369,6 +369,22 @@ static int dma_esp32_config_descriptor(struct dma_esp32_channel *dma_channel,
 
 	uint32_t target_address = 0, block_size = 0;
 	esp_dma_desc_t *desc_iter = dma_channel->desc_list;
+	bool terminated = false;
+
+	/* Cyclic single-block: spread the ring over all available descriptors.
+	 * One descriptor per ring means the only completion event is the wrap
+	 * itself, leaving the consumer zero margin; N descriptors notify N times
+	 * per lap. Sizes stay uniform because dma_esp32_get_status() derives the
+	 * read position as desc_list[0].size * index. */
+	uint32_t chunk_cap = DMA_DESCRIPTOR_BUFFER_MAX_SIZE_4B_ALIGNED;
+
+	if (cyclic && !block->next_block) {
+		uint32_t even = block->block_size / CONFIG_DMA_ESP32_MAX_DESCRIPTOR_NUM;
+
+		if (even > 0 && even < chunk_cap) {
+			chunk_cap = even;
+		}
+	}
 
 	for (int i = 0; i < CONFIG_DMA_ESP32_MAX_DESCRIPTOR_NUM; ++i) {
 		if (block_size == 0) {
@@ -412,8 +428,8 @@ static int dma_esp32_config_descriptor(struct dma_esp32_channel *dma_channel,
 
 		uint32_t buffer_size;
 
-		if (block_size > DMA_DESCRIPTOR_BUFFER_MAX_SIZE_4B_ALIGNED) {
-			buffer_size = DMA_DESCRIPTOR_BUFFER_MAX_SIZE_4B_ALIGNED;
+		if (block_size > chunk_cap) {
+			buffer_size = chunk_cap;
 		} else {
 			buffer_size = block_size;
 		}
@@ -433,10 +449,15 @@ static int dma_esp32_config_descriptor(struct dma_esp32_channel *dma_channel,
 			if (block->next_block) {
 				block = block->next_block;
 			} else {
-				desc_iter->next = NULL;
-				if (dma_channel->dir == DMA_TX) {
+				/* Cyclic: close the ring instead of terminating it, so the
+				 * GDMA never runs out of descriptors and the consumer never
+				 * has to re-arm. suc_eof stays clear — an EOF would stop the
+				 * chain, which is the thing a ring exists to avoid. */
+				desc_iter->next = cyclic ? dma_channel->desc_list : NULL;
+				if (!cyclic && dma_channel->dir == DMA_TX) {
 					desc_iter->dw0.suc_eof = 1;
 				}
+				terminated = true;
 				break;
 			}
 		}
@@ -445,7 +466,9 @@ static int dma_esp32_config_descriptor(struct dma_esp32_channel *dma_channel,
 		desc_iter += 1;
 	}
 
-	if (desc_iter->next) {
+	/* Test the flag, not desc_iter->next: a closed ring's last descriptor
+	 * points back at the head, which is not "ran out". */
+	if (!terminated) {
 		memset(dma_channel->desc_list, 0, sizeof(dma_channel->desc_list));
 		LOG_ERR("Run out of DMA descriptors. Increase CONFIG_DMA_ESP32_MAX_DESCRIPTOR_NUM");
 		return -EINVAL;
@@ -501,7 +524,13 @@ static int dma_esp32_config_rx(const struct device *dev, struct dma_esp32_channe
 	gdma_hal_clear_intr(&data->hal, dma_channel->channel_id, GDMA_CHANNEL_DIRECTION_RX,
 			    GDMA_LL_RX_EVENT_MASK);
 
-	return dma_esp32_config_descriptor(dma_channel, config_dma->head_block);
+	/* A ring is refilled forever, so the hardware must not stall on an owner
+	 * bit it cleared a lap ago. Turning the check off removes the need for the
+	 * consumer to re-arm each descriptor as it drains. */
+	gdma_ll_rx_enable_owner_check(data->hal.dev, dma_channel->channel_id,
+				      !config_dma->cyclic);
+
+	return dma_esp32_config_descriptor(dma_channel, config_dma->head_block, config_dma->cyclic);
 }
 
 static int dma_esp32_config_tx(const struct device *dev, struct dma_esp32_channel *dma_channel,
@@ -535,7 +564,7 @@ static int dma_esp32_config_tx(const struct device *dev, struct dma_esp32_channe
 	gdma_hal_clear_intr(&data->hal, dma_channel->channel_id, GDMA_CHANNEL_DIRECTION_TX,
 			    GDMA_LL_TX_EVENT_MASK);
 
-	return dma_esp32_config_descriptor(dma_channel, config_dma->head_block);
+	return dma_esp32_config_descriptor(dma_channel, config_dma->head_block, config_dma->cyclic);
 }
 
 static int dma_esp32_config(const struct device *dev, uint32_t channel,
