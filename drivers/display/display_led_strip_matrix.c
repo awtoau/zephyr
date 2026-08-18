@@ -29,6 +29,7 @@ struct led_strip_matrix_config {
 	bool circulative;
 	bool start_from_right;
 	bool start_from_bottom;
+	bool transpose;
 	bool modules_circulative;
 	bool modules_start_from_right;
 	bool modules_start_from_bottom;
@@ -37,6 +38,24 @@ struct led_strip_matrix_config {
 
 static size_t pixel_index(const struct led_strip_matrix_config *config, uint16_t x, uint16_t y)
 {
+	/*
+	 * The existing flags express mirrors (start-from-right/bottom) and how the
+	 * chain wraps (serpentine/circulative), but not an axis swap. A column-major
+	 * panel - one whose chain runs down each column instead of across each row -
+	 * therefore cannot be described: the row-major index formula below uses the
+	 * wrong modulus. transpose adds that missing primitive by swapping x and y,
+	 * so width/height stay chain-native while get_capabilities() advertises the
+	 * swapped resolution to the caller. (This is a swap only, not a rotation:
+	 * a rotation is a transpose combined with a mirror, and the mirror is left
+	 * to the existing start-from-* flags.)
+	 */
+	if (config->transpose) {
+		uint16_t tmp = x;
+
+		x = y;
+		y = tmp;
+	}
+
 	const size_t mods_per_row = config->width / config->module_width;
 	const size_t mod_w = config->module_width;
 	const size_t mod_h = config->module_height;
@@ -88,16 +107,24 @@ static struct led_rgb *pixel_address(const struct led_strip_matrix_config *confi
 static inline int check_descriptor(const struct led_strip_matrix_config *config, const uint16_t x,
 				   const uint16_t y, const struct display_buffer_descriptor *desc)
 {
+	/*
+	 * When transposed, callers draw and flush in the advertised (swapped)
+	 * resolution, so bound-check against the swapped dimensions. config->width
+	 * and config->height are chain-native; cw/ch are what the caller sees.
+	 */
+	const uint16_t cw = config->transpose ? config->height : config->width;
+	const uint16_t ch = config->transpose ? config->width : config->height;
+
 	__ASSERT(desc->width <= desc->pitch, "Pitch is smaller than width");
-	__ASSERT(desc->pitch <= config->width, "Pitch in descriptor is larger than screen size");
-	__ASSERT(desc->height <= config->height, "Height in descriptor is larger than screen size");
-	__ASSERT(x + desc->pitch <= config->width,
+	__ASSERT(desc->pitch <= cw, "Pitch in descriptor is larger than screen size");
+	__ASSERT(desc->height <= ch, "Height in descriptor is larger than screen size");
+	__ASSERT(x + desc->pitch <= cw,
 		 "Writing outside screen boundaries in horizontal direction");
-	__ASSERT(y + desc->height <= config->height,
+	__ASSERT(y + desc->height <= ch,
 		 "Writing outside screen boundaries in vertical direction");
 
-	if (desc->width > desc->pitch || x + desc->pitch > config->width ||
-	    y + desc->height > config->height) {
+	if (desc->width > desc->pitch || x + desc->pitch > cw ||
+	    y + desc->height > ch) {
 		return -EINVAL;
 	}
 
@@ -196,8 +223,11 @@ static void led_strip_matrix_get_capabilities(const struct device *dev,
 	const struct led_strip_matrix_config *config = dev->config;
 
 	memset(caps, 0, sizeof(struct display_capabilities));
-	caps->x_resolution = config->width;
-	caps->y_resolution = config->height;
+	/* When transposed, advertise the swapped (caller-facing) resolution;
+	 * write()/pixel_index() map back to the chain-native layout internally.
+	 */
+	caps->x_resolution = config->transpose ? config->height : config->width;
+	caps->y_resolution = config->transpose ? config->width : config->height;
 	caps->supported_pixel_formats = PIXEL_FORMAT_ARGB_8888 | PIXEL_FORMAT_RGB_888;
 	caps->current_pixel_format = config->pixel_format;
 	caps->screen_info = 0;
@@ -263,6 +293,7 @@ static int led_strip_matrix_init(const struct device *dev)
 			DT_INST_PROP(inst, height) / DT_INST_PROP(inst, vertical_modules),         \
 		.circulative = DT_INST_PROP(inst, circulative),                                    \
 		.start_from_right = DT_INST_PROP(inst, start_from_right),                          \
+		.transpose = DT_INST_PROP(inst, transpose),                                        \
 		.modules_circulative = DT_INST_PROP(inst, modules_circulative),                    \
 		.modules_start_from_right = DT_INST_PROP(inst, modules_start_from_right),          \
 		.pixel_format = DT_INST_PROP(inst, pixel_format),                                  \

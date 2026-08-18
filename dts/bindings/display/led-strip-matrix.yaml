@@ -46,6 +46,21 @@ properties:
         [11][10][ 9][ 8]
         [15][14][13][12]
 
+  transpose:
+    type: boolean
+    description: |
+      Swap the X and Y axes of the matrix.
+
+      The other flags express mirrors (start-from-right/bottom) and how the chain
+      wraps (serpentine/circulative), but not an axis swap, so a column-major
+      panel - one whose chain runs down each column instead of across each row -
+      cannot otherwise be described. With transpose set, the width and height
+      properties stay chain-native, while the display advertises the swapped
+      (transposed) resolution and write() maps coordinates back internally.
+
+      This is a swap only, not a rotation: a rotation is a transpose combined
+      with a mirror, and the mirror is handled by the start-from-* flags.
+
   start-from-bottom:
     type: boolean
     description: |
