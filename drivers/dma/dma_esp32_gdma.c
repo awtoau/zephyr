@@ -730,7 +730,13 @@ static int dma_esp32_get_status(const struct device *dev, uint32_t channel,
 		status->dir = PERIPHERAL_TO_MEMORY;
 		desc = (esp_dma_desc_t *)dma_ll_rx_get_prefetched_desc(data,
 								       dma_channel->channel_id);
-		if (desc >= dma_channel->desc_list) {
+		/* desc comes straight from a hardware register, so bound it at both
+		 * ends before dereferencing: sys_cache_data_invd_range() on an
+		 * out-of-list address is a cache operation at an arbitrary pointer,
+		 * and callers commonly reach this from the completion callback.
+		 */
+		if (desc >= dma_channel->desc_list &&
+		    desc < dma_channel->desc_list + CONFIG_DMA_ESP32_MAX_DESCRIPTOR_NUM) {
 			/*
 			 * The GDMA writes the received length back into the
 			 * descriptor in memory. On SoCs with a data cache the CPU
