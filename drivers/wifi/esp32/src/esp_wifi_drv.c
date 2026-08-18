@@ -16,9 +16,7 @@ LOG_MODULE_REGISTER(esp32_wifi, CONFIG_WIFI_LOG_LEVEL);
 #if defined(CONFIG_NET_CONNECTION_MANAGER_CONNECTIVITY_WIFI_MGMT)
 #include <zephyr/net/conn_mgr/connectivity_wifi_mgmt.h>
 #endif
-#if defined(CONFIG_ESP32_WIFI_AP_STA_MODE)
 #include <zephyr/net/wifi_nm.h>
-#endif
 #include <zephyr/device.h>
 #include <soc.h>
 #include <esp_private/wifi.h>
@@ -1755,9 +1753,7 @@ static int esp32_wifi_set_power_save(const struct device *dev __unused,
 
 static void esp32_wifi_init(struct net_if *iface)
 {
-#if defined(CONFIG_ESP32_WIFI_AP_STA_MODE)
 	struct wifi_nm_instance *nm = wifi_nm_get_instance("esp32_wifi_nm");
-#endif
 	uint8_t *mac_addr;
 
 	net_eth_set_if_type_wifi(iface);
@@ -1778,9 +1774,9 @@ static void esp32_wifi_init(struct net_if *iface)
 		esp_read_mac(mac_addr, ESP_MAC_WIFI_STA);
 		esp_wifi_internal_reg_rxcb(ESP_IF_WIFI_STA, eth_esp32_rx);
 #if defined(CONFIG_ESP32_WIFI_AP_STA_MODE)
-		wifi_nm_register_mgd_type_iface(nm, WIFI_TYPE_STA, esp32_wifi_iface);
 	}
 #endif
+	wifi_nm_register_mgd_type_iface(nm, WIFI_TYPE_STA, esp32_wifi_iface);
 
 	/* Assign link local address. */
 	net_if_set_link_addr(iface, mac_addr, WIFI_MAC_ADDR_LEN, NET_LINK_ETHERNET);
@@ -1934,9 +1930,13 @@ NET_DEVICE_DT_INST_DEFINE(0,
 
 #if defined(CONFIG_ESP32_WIFI_AP_STA_MODE)
 NET_DEVICE_DT_INST_ADD_IFACE(0, ETHERNET_L2, NET_L2_GET_CTX_TYPE(ETHERNET_L2), NET_ETH_MTU, 1);
-
-DEFINE_WIFI_NM_INSTANCE(esp32_wifi_nm, &esp32_wifi_mgmt);
 #endif
+
+/* The STA interface is registered with the network manager in every
+ * configuration, so the instance it registers against must exist in every
+ * configuration too.
+ */
+DEFINE_WIFI_NM_INSTANCE(esp32_wifi_nm, &esp32_wifi_mgmt);
 
 #if defined(CONFIG_NET_CONNECTION_MANAGER_CONNECTIVITY_WIFI_MGMT)
 CONNECTIVITY_WIFI_MGMT_BIND(Z_DEVICE_DT_DEV_ID(DT_DRV_INST(0)));
